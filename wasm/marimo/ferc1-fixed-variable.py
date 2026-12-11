@@ -9,8 +9,28 @@ def _(mo):
     mo.md(r"""
     # Phase 1 Report: FERC Form 1 Non-Fuel O&M Fixed vs. Variable Cost Breakdown
 
-    Goal: Categorize FERC Form 1 expenditure columns as fixed or variable using statistical regression.
+    The FERC 1 plants table does not report total fixed and variable plant costs.
+    It does, however, report 23 categorical cost values that can theoretically be allocated into fixed or variable cost categories using statistical analysis to determine the proper breakdown per plant.
+
+    We say a cost or expense is "fixed" if its variation is unrelated to how much electricity is generated.
+
+    We say a cost or expense is "variable" if its variation is proportional to, or anti-proportional to, how much electricity is generated.
+
+    We expect that fixed-ness and variability are most easily observed by comparing measurements that all belong to the same plant.
+
+    Goals:
+
+    * Classify each of the 23 categorical cost columns in `out_ferc1__yearly_all_plants` as fixed, variable, or indeterminate, and provide numerical reasoning
+    * Determine the relative usefulness of columns other than the 23 cost columns and `net_generation_mwh`, particularly `capacity_mw` and `plant_type`
+    * Identify potential directions for a Phase II SOW
     """)
+
+
+@app.cell
+def _(mo):
+    mo.md(
+        "**Caution: Expect double-counting.**\n\nDue to the preponderance of inconsistently-marked subtotals in FERC1 data, we must consider all aggregated expenses and generation below to be overestimates."
+    ).callout(kind="danger")  # , title="Caution: Double-counting")
 
 
 @app.cell
@@ -20,11 +40,10 @@ def _():
     import altair as alt
     import numpy as np
     import pandas as pd
-    import statsmodels.formula.api as smf
 
     import marimo as mo
 
-    return alt, mo, np, pd, smf, warnings
+    return alt, mo, np, pd, warnings
 
 
 @app.cell
@@ -60,7 +79,6 @@ def _(out_ferc1__yearly_all_plants):
         for c in out_ferc1__yearly_all_plants.columns
         if c.startswith("capex_") and not "_per_kw" in c and not "_per_mw" in c
     ] + ["asset_retirement_cost"]
-    # len(opex_all), len(capex_all)
     return capex_all, opex_all
 
 
@@ -68,6 +86,8 @@ def _(out_ferc1__yearly_all_plants):
 def _(capex_all, opex_all):
     """
     Encode subtotal mappings using XBRL documentation.
+
+    Currently unused, but may become important in followups.
     """
     subtotals = {k: [] for k in (opex_all + capex_all)}
     subtotals["capex_total"] = [
@@ -127,21 +147,18 @@ def _(capex_all, opex_all):
         "opex_production_before_pumping",
         "opex_pumping",
     ]
-    return (subtotals,)
 
 
 @app.cell
 def _(capex_all, mo, opex_all):
     correlate_selector = mo.ui.dropdown(
-        label="correlate", options=opex_all + capex_all, value=opex_all[0]
+        label="expense column", options=opex_all + capex_all, value=opex_all[0]
     )
     variable_selector = mo.ui.dropdown(
         label="variable indicator",
         options=[
             "net_generation_mwh",
             "capacity_factor",
-            "installation_age",
-            "construction_age",
         ],
         value="net_generation_mwh",
     )
@@ -150,18 +167,17 @@ def _(capex_all, mo, opex_all):
         options=[
             "capacity_mw",
             "avg_num_employees",
-            "plant_hours_connected_while_generating",  # proxy for operating hours; may need to recompute this cumulatively from install date
             "installation_age",
             "construction_age",
+            "report_year",
         ],
         value="capacity_mw",
     )
     additional_selector = mo.ui.dropdown(
         label="series indicator",
         options=[
-            "installation_age",
-            "construction_age",
             "plant_type",
+            "capacity_mw",
             "avg_num_employees",
         ],
         value="plant_type",
@@ -178,6 +194,8 @@ def _(capex_all, mo, opex_all):
 def _(mo):
     mo.md(r"""
     # Across plants
+
+    There are hundreds of plants that report the FERC Form 1. Given a choice between a within-plants model and one that works across plants, the across-plants model will be simpler, less prone to overfitting, and more durable, so we'll start there.
     """)
 
 
@@ -186,7 +204,23 @@ def _(mo):
     mo.md(r"""
     ## Exploratory Data Analysis
 
-    First let's look at each correlate plotted against different indicators of variable and fixed expenditures.
+    First let's look at each expense column plotted against different indicators of variable and fixed expenditures.
+
+    Variable:
+    * `net_generation_mwh` - this is usually what is meant when someone says "how much electricity is generated"
+    * `capacity_factor` - if plants running near maximum capacity display the same expense behaviors relative to plants running far below capacity regardless of how large or small the plant is, this could be a more stable indicator across plants of different sizes
+
+    Fixed:
+    * `capacity_mw` - if an expenditure more closely tracks capacity than net generation, it could indicate fixed overhead due to the size of the plant
+    * `avg_num_employees` - same, but measuring size by staffing requirements
+    * `installation_age` - some costs may be linked to aging equipment
+    * `construction_age` - same
+    * `report_year` - costs rise over time irrespective of generation
+
+    Series:
+    * `plant_type` - different generation technologies may display different fixed/variable cost behaviors
+    * `capacity_mw` - different sizes of plant may display different fixed/variable cost behaviors
+    * `avg_num_employees` - same, but measuring size by staffing requirements
     """)
 
 
@@ -213,14 +247,13 @@ def _(
         ]
         base_range = df[base].quantile([trim, 1 - trim])
         correlate_range = df[correlate_selector.value].quantile([trim, 1 - trim])
-        # print(base_range)
-        # print(correlate_range)
         df = df.loc[
             df[base].between(base_range.iloc[0], base_range.iloc[1])
             & df[correlate_selector.value].between(
                 correlate_range.iloc[0], correlate_range.iloc[1]
             )
         ]
+        # df returned here for use in debugging
         return df, mo.ui.altair_chart(
             alt.Chart(
                 df[[base, correlate_selector.value, color, "record_id"]],
@@ -231,7 +264,7 @@ def _(
             )
             .mark_point(size=5, opacity=0.8, strokeWidth=0.7)
             .encode(
-                x=base,
+                x=alt.X(base).scale(zero=False),
                 y=correlate_selector.value,
                 color=alt.Color(color),
                 tooltip="record_id",
@@ -241,20 +274,15 @@ def _(
     column_scatter_chart_variable = make_column_scatter_chart(
         variable_selector.value, additional_selector.value
     )[1]
-    # column_scatter_chart_variable = make_column_scatter_chart("capacity_factor")
     column_scatter_chart_fixed = make_column_scatter_chart(
         fixed_selector.value, additional_selector.value
     )[1]
-    # column_scatter_chart_fixed = make_column_scatter_chart("construction_age")
-    # column_scatter_chart_fixed = make_column_scatter_chart("avg_num_employees")
     return column_scatter_chart_fixed, column_scatter_chart_variable
 
 
 @app.cell
 def _(
     additional_selector,
-    column_scatter_chart_fixed,
-    column_scatter_chart_variable,
     correlate_selector,
     fixed_selector,
     mo,
@@ -265,13 +293,18 @@ def _(
             correlate_selector,
             mo.hstack([variable_selector, fixed_selector]),
             additional_selector,
-            mo.hstack([column_scatter_chart_variable, column_scatter_chart_fixed]),
         ]
     )
 
 
 @app.cell
 def _(column_scatter_chart_fixed, column_scatter_chart_variable, mo):
+    mo.hstack([column_scatter_chart_variable, column_scatter_chart_fixed])
+
+
+@app.cell
+def _(column_scatter_chart_fixed, column_scatter_chart_variable, mo):
+    """Display additional information about selected points in plots above. Useful for outlier exploration."""
     mo.stop(
         column_scatter_chart_variable.value.empty
         and column_scatter_chart_fixed.value.empty
@@ -304,13 +337,12 @@ def _(mo):
     mo.md(r"""
     ### Observations
 
-    * Some columns have a strong overall relationship with fixed/variable indicators (netgen, capacity, etc.), but not all
-    * Some columns have a strong relationship with fixed/variable indicators only within certain plant types
-    * Some columns have a strong relationship with fixed/variable indicators across multiple plant types, but the exact relationship (slope) is different for different plant types
-    * Missing plant type ("null") sometimes contains strong relationships; this is unexpected and unfortunate
+    * Some columns have a visible overall relationship with fixed/variable indicators (netgen, capacity, etc.), but not all
+    * Some columns have a visible relationship with fixed/variable indicators only within certain plant types
+    * Some columns have a visible relationship with fixed/variable indicators across multiple plant types, but the exact relationship (slope) is different for different plant types
+    * Missing plant type ("null") sometimes contains visible relationships; this is unexpected and unfortunate
     * Capacity is severely entangled with netgen
     * Capacity factor not a good variable-costs indicator
-    * Something may be wrong/improperly-aggregated in `plant_hours_connected_while_generating` to yield so many points with more than a  year's worth of hours
     * Installation and construction age not obviously useful here
     """)
 
@@ -332,12 +364,7 @@ def _(
                 pd.DataFrame(
                     {x: df[opex_all + capex_all].corrwith(df[x]) for x in selections}
                     | {
-                        "series": [
-                            f"{prefix}:{grp}"
-                            for prefix in (
-                                ["opex"] * len(opex_all) + ["capex"] * len(capex_all)
-                            )
-                        ]
+                        "Plant type": [grp] * (len(opex_all) + len(capex_all)),
                     }
                 ).reset_index()
             )
@@ -350,7 +377,6 @@ def _(
 
         return df, centers, spreads
 
-    # pearsons_by_planttype()
     return (pearsons_by_planttype,)
 
 
@@ -371,8 +397,8 @@ def _(alt, fixed_selector, pearsons_by_planttype, variable_selector):
             .encode(
                 x=alt.X(variable_selector.value).scale(domain=[-1, 1]),
                 y=alt.Y(fixed_selector.value).scale(domain=[-1, 1]),
-                color="series",
-                tooltip="series",
+                color="Plant type",
+                tooltip="Plant type",
             )
             + alt.Chart()
             .mark_rule(strokeDash=[2, 2])
@@ -392,7 +418,6 @@ def _(alt, fixed_selector, pearsons_by_planttype, variable_selector):
             )
         )
 
-    # df
     return (make_pt_corr_chart,)
 
 
@@ -407,7 +432,6 @@ def _(
     pd,
     variable_selector,
 ):
-    # TODO: split by plant type before computing corr
     def make_corr_chart():
         df = pd.DataFrame(
             {
@@ -467,7 +491,7 @@ def _(mo):
 
     Now let's quantify the rough relationships we observed in the EDA above.
 
-    We want to be able to separate columns that track fixed costs from columns that track variable costs. If we compute the Pearson's correlation of an expense column with our variable-cost and fixed-cost indicators, and then plot those correlation coefficients against one another, we can see whether that column more closely tracks variable or fixed costs respectively.
+    We want to be able to distinguish columns that track fixed costs from columns that track variable costs when we do not separate data by plant. If we compute the Pearson's correlation of an expense column with our variable-cost and fixed-cost indicators, and then plot those correlation coefficients against one another, we can see whether that column more closely tracks variable or fixed costs respectively.
 
     In the left plot below, each point represents an expense column, colored by whether the column name has prefix `opex` or `capex`. We expect blue points (capex columns) to lie in the north or south quadrant, showing they are more closely correlated to our fixed-cost indicator than to our variable-cost indicator. We expect orange points (opex columns) to lie in the east or west quadrant, showing they are more closely correlated to our variable-cost indicator than to our fixed-cost indicator.
 
@@ -483,638 +507,42 @@ def _(corr_chart, mo, pt_corr_chart):
 
 
 @app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## Regression analysis
-
-    We explore a number of linear regression models for each expense column. These take one of three forms:
-
-    * indicator: `{expense column} ~ indicator`
-      * `planttype` (decomposed into binary flags by the model internals)
-      * `netgen`
-      * `capacity`
-    * indicator sum: `{expense column} ~ indicator1 + indicator2 + ...`
-      * `netgen + planttype` (with `plant_type` decomposed into binary flags by the model internals)
-      * `capacity + planttype`
-      * `kitchen sink` (kept adding in columns as long as R-squared kept going up)
-    * indicator product: `{expense column} ~ indicator1 * indicator2`
-      * `netgen X planttype` (to see if that would take better advantage of variation between plant types)
-
-    Results below.
-
-    When *R-squared* is close to 1.0, the variables in the model are perfectly correlated with / predicts this expense column. When R-squared is close to zero, it means most of the variation in the expense column is unrelated to the variables in the model.
-
-    We throw out NaN entries for the expense column and the variables in the model, so the number of observations *n* varies by expense column and by model.
-    """)
-
-
-@app.cell
-def _(smf):
-    def run_formula(formula, data, quiet=False):
-        results = smf.ols(formula, data=data).fit()
-        # if not quiet:
-        #     print(results.summary())
-        return results
-
-    return (run_formula,)
-
-
-@app.cell
-def _(mo):
-    exclude_cooks_outliers_selector = mo.ui.checkbox(
-        label="Exclude outliers identified using Cooks analysis below"
-    )
-    return (exclude_cooks_outliers_selector,)
-
-
-@app.cell
-def _(
-    cooks_residual_chart,
-    correlate_selector,
-    correlate_variable_planttype_model,
-    exclude_cooks_outliers_selector,
-    mo,
-    variable_selector,
-):
-    mo.accordion(
-        {
-            "### Helper for dropping outliers with disproportionate effect on the model": mo.vstack(
-                [
-                    exclude_cooks_outliers_selector,
-                    mo.hstack([correlate_selector, variable_selector], justify="start"),
-                    mo.hstack(
-                        [
-                            cooks_residual_chart,
-                            mo.vstack(
-                                [
-                                    mo.md("Selection:"),
-                                    mo.plain(cooks_residual_chart.value.i),
-                                ]
-                            ),
-                        ]
-                    ),
-                    mo.plain_text(str(correlate_variable_planttype_model.summary())),
-                ]
-            )
-        }
-    )
-
-
-@app.cell(hide_code=True)
-def _(exclude_cooks_outliers_selector, out_ferc1__yearly_all_plants):
+def _(out_ferc1__yearly_all_plants):
     """Label and remove outliers."""
 
     wtf_netgen_mwh = (-25_000, 40_000_000)
     wtf_capacity_mw = 50_000
-    wtf_record_id = [
-        "f1_steam_2003_12_45_3_2",  # netgen
-        "f1_steam_2020_12_73_0_4",  # netgen
-        "f1_gnrt_plant_1997_12_181_0_4",  # capex_total
-    ]
     wtf_record_id = out_ferc1__yearly_all_plants.record_id.loc[
         (out_ferc1__yearly_all_plants.net_generation_mwh > wtf_netgen_mwh[1])
         | (out_ferc1__yearly_all_plants.net_generation_mwh < wtf_netgen_mwh[0])
         | (out_ferc1__yearly_all_plants.capacity_mw > wtf_capacity_mw)
     ].to_list() + ["f1_gnrt_plant_1997_12_181_0_4"]
-    wtf_cooks = [
-        # opex_allowances
-        "steam_electric_generating_plant_statistics_large_plants_402_2022_c000196_mount_storm",
-        "steam_electric_generating_plant_statistics_large_plants_402_2023_c000196_mount_storm",
-        # opex_boiler
-        "f1_steam_2019_12_186_2_5",
-        # opex_coolants
-        # some sus patterns in the residuals vs leverage; may need a nonlinear factor
-        "f1_steam_2003_12_94_0_2",
-        "f1_steam_2019_12_133_0_1",
-        "steam_electric_generating_plant_statistics_large_plants_402_2022_c000388_diablo_canyon_1__2",
-        # opex_electric
-        "f1_steam_1994_12_133_12_1",
-        "f1_steam_1995_12_133_2_3",
-        # opex_engineering
-        "f1_steam_1998_12_32_4_4",  # ?maybe keep this one
-        # opex_fuel
-        "steam_electric_generating_plant_statistics_large_plants_402_2022_c001030_west_county_energy_center",
-        # opex_misc_power
-        "f1_steam_2014_12_186_2_3",
-        "f1_steam_2018_12_133_0_1",
-        # opex_misc_steam
-        "steam_electric_generating_plant_statistics_large_plants_402_2021_c000906_harrison",
-        "steam_electric_generating_plant_statistics_large_plants_402_2024_c000388_diablo_canyon_1__2",
-        "steam_electric_generating_plant_statistics_large_plants_402_2023_c000388_diablo_canyon_1__2",
-        # opex_nonfuel_per_mwh
-        "f1_steam_2016_12_171_0_1",
-        "f1_steam_2012_12_19_0_1",
-        "f1_steam_2012_12_19_0_2",
-        "f1_steam_2001_12_113_0_3",
-        "f1_steam_2015_12_42_0_5",
-        "f1_steam_2004_12_113_0_2",
-        "f1_steam_2016_12_171_0_2",
-        "f1_steam_2014_12_44_6_1",
-        "steam_electric_generating_plant_statistics_large_plants_402_2022_c000537_dolet_hills_3",
-        # opex_operations
-        # "f1_steam_1999_12_71_2_1", # [kept; low leverage]
-        # "f1_steam_1999_12_73_1_2", # [kept; low leverage]
-        "f1_gnrt_plant_2010_12_133_0_45",
-        "f1_steam_2013_12_195_2_1",
-        "f1_steam_2000_12_73_1_2",
-        "f1_steam_1998_12_10_3_4",
-        "f1_steam_1999_12_10_3_4",
-        # opex_plant
-        "steam_electric_generating_plant_statistics_large_plants_402_2023_c001030_martin_solar_energy_center",
-        "steam_electric_generating_plant_statistics_large_plants_402_2025_c000388_diablo_canyon_1__2",
-        "f1_steam_2014_12_133_0_1",
-        "steam_electric_generating_plant_statistics_large_plants_402_2021_c001030_martin_solar_energy_center",
-        "steam_electric_generating_plant_statistics_large_plants_402_2022_c001030_martin_solar_energy_center",
-        # "f1_steam_2007_12_45_1_1", # [kept; low leverage]
-        # opex_production_total
-        "f1_steam_2006_12_100_1_2",
-        # opex_rent has two clusters in residuals per leverage but nothing to manage here
-        # opex_steam
-        "f1_steam_1994_12_71_0_1",
-        "f1_steam_1998_12_68_0_5",
-        "f1_steam_2020_12_186_0_5",
-        # opex_steam_other
-        # some spooky patterns; may be worth trying to split these
-        "f1_steam_1996_12_133_2_3",
-        "f1_steam_1998_12_133_2_3",
-        "f1_steam_1997_12_133_2_3",
-        "f1_steam_1995_12_126_0_4",
-        "steam_electric_generating_plant_statistics_large_plants_402_2023_c001646_blundell",
-        "steam_electric_generating_plant_statistics_large_plants_402_2024_c001646_blundell",
-        # opex_structures
-        "f1_steam_2019_12_45_3_5",
-        "steam_electric_generating_plant_statistics_large_plants_402_2022_c000388_gateway_gen_station",
-        "f1_steam_2016_12_57_0_1",
-        "f1_steam_1998_12_68_0_1",
-        # opex_total_nonfuel
-        # opex_transfer
-        # some sus patterns in the residuals vs leverage; may need a nonlinear factor
-        "f1_steam_1994_12_69_0_1",
-        "f1_steam_2001_12_68_1_5",
-        "f1_steam_1995_12_69_0_1",
-        "steam_electric_generating_plant_statistics_large_plants_402_2021_c001316_valley",
-        "steam_electric_generating_plant_statistics_large_plants_402_2025_c001316_valley",
-        "f1_steam_1996_12_69_0_1",
-        "f1_steam_2013_12_133_0_2",
-        "f1_steam_1994_12_79_2_3",
-        "steam_electric_generating_plant_statistics_large_plants_402_2024_c001316_valley",
-        # opex_maintenance
-        "f1_gnrt_plant_1997_12_186_0_9",
-        "generating_plant_statistics_410_2025_c003836_jm_shafer_station",
-        "f1_gnrt_plant_2012_12_61_0_41",
-        "generating_plant_statistics_410_2023_c000825_hale_wind_farm",
-        "generating_plant_statistics_410_2022_c000825_hale_wind_farm",
-        "generating_plant_statistics_410_2024_c000825_hale_wind_farm",
-        "generating_plant_statistics_410_2023_c000825_sagamore_wind_farm",
-        "generating_plant_statistics_410_2024_c000825_sagamore_wind_farm",
-        # opex_total
-        # opex_dams
-        "f1_hydro_2018_12_133_6_3",
-        "f1_hydro_1998_12_113_1_4",
-        "f1_hydro_2018_12_133_5_3",
-        "f1_hydro_2020_12_133_7_2",
-        "hydroelectric_generating_plant_statistics_large_plants_406_2023_c000388_803_de_sabla",
-        # opex_generation_misc
-        "f1_hydro_2019_12_133_0_5",
-        "f1_hydro_2012_12_133_6_4",
-        "f1_hydro_2018_12_133_2_1",
-        # opex_hydraulic
-        "f1_hydro_1996_12_168_0_1",
-        "f1_hydro_1997_12_168_0_1",
-        # opex_misc_plant
-        "hydroelectric_generating_plant_statistics_large_plants_406_2024_c001646_2111_swift_no_1",
-        "f1_hydro_2004_12_168_0_1",
-        # opex_water_for_power
-        "f1_hydro_1995_12_168_0_1",
-        "f1_hydro_2006_12_177_0_1",
-        "f1_hydro_2007_12_177_0_1",
-        "f1_hydro_2019_12_57_1_1",
-        "f1_hydro_1994_12_168_0_1",
-        "f1_hydro_2019_12_57_0_5",
-        "f1_hydro_2019_12_57_1_2",
-    ]
     clean__out_ferc1__yearly_all_plants = out_ferc1__yearly_all_plants.loc[
         ~out_ferc1__yearly_all_plants.record_id.isin(set(wtf_record_id))
     ]
-    if exclude_cooks_outliers_selector.value:
-        clean__out_ferc1__yearly_all_plants = clean__out_ferc1__yearly_all_plants.loc[
-            ~clean__out_ferc1__yearly_all_plants.record_id.isin(set(wtf_cooks))
-        ]
+
     return (clean__out_ferc1__yearly_all_plants,)
-
-
-@app.cell
-def _(
-    alt,
-    clean__out_ferc1__yearly_all_plants,
-    correlate_selector,
-    mo,
-    pd,
-    run_formula,
-    variable_selector,
-):
-    def make_cooks_residual_chart():
-        m = run_formula(
-            f"{correlate_selector.value} ~ {variable_selector.value} + plant_type",
-            clean__out_ferc1__yearly_all_plants.dropna(subset="plant_type"),
-        )
-        infl = m.get_influence()
-        r = pd.DataFrame(
-            {
-                "i": clean__out_ferc1__yearly_all_plants.dropna(
-                    subset=[
-                        correlate_selector.value,
-                        variable_selector.value,
-                        "plant_type",
-                    ]
-                ).record_id,
-                "residual": infl.resid_studentized_internal,
-                "fitted": m.fittedvalues,
-                "leverage": infl.hat_matrix_diag,
-                "cooks": infl.cooks_distance[0],
-            }
-        )
-        return m, mo.ui.altair_chart(
-            alt.Chart(
-                r,
-                title=f"{correlate_selector.value} ~ {variable_selector.value} ({4 / r.shape[0]})",
-            )
-            .mark_point()
-            .encode(x="leverage", y="residual", size="cooks")
-        )
-
-    correlate_variable_planttype_model, cooks_residual_chart = (
-        make_cooks_residual_chart()
-    )
-    return cooks_residual_chart, correlate_variable_planttype_model
-
-
-@app.cell
-def _(
-    capex_all,
-    clean__out_ferc1__yearly_all_plants,
-    np,
-    opex_all,
-    pd,
-    run_formula,
-):
-    def summarize_arbitrary_model(vars, expression):
-        models = {}
-        for correlate in opex_all + capex_all:
-            formula = f"{correlate} ~ {expression}"
-            data = clean__out_ferc1__yearly_all_plants.dropna(subset=[correlate] + vars)
-            data = data.loc[
-                ~(
-                    (data[[correlate] + vars] == np.inf)
-                    | (data[[correlate] + vars] == -np.inf)
-                ).any(axis="columns")
-            ]
-            if data.empty:
-                continue
-            models[correlate] = run_formula(formula, data, quiet=True)
-        return models, pd.DataFrame(
-            [
-                {
-                    "column": corr,
-                    "R-squared": models[corr].rsquared,
-                    "n": models[corr].nobs,
-                    "condition": models[corr].condition_number,
-                }
-                for corr in models
-            ]
-        )
-
-    return (summarize_arbitrary_model,)
-
-
-@app.cell
-def _(
-    capex_all,
-    clean__out_ferc1__yearly_all_plants,
-    np,
-    opex_all,
-    pd,
-    run_formula,
-):
-    def summarize_linear_model(vars):
-        models = {}
-        for correlate in opex_all + capex_all:
-            formula = f"{correlate} ~ " + " + ".join(vars)
-            data = clean__out_ferc1__yearly_all_plants.dropna(subset=[correlate] + vars)
-            data = data.loc[
-                ~(
-                    (data[[correlate] + vars] == np.inf)
-                    | (data[[correlate] + vars] == -np.inf)
-                ).any(axis="columns")
-            ]
-            if data.empty:
-                continue
-            models[correlate] = run_formula(formula, data, quiet=True)
-        return models, pd.DataFrame(
-            [
-                {
-                    "column": corr,
-                    "R-squared": models[corr].rsquared,
-                    "n": models[corr].nobs,
-                    "condition": models[corr].condition_number,
-                }
-                for corr in models
-            ]
-        )
-
-    return (summarize_linear_model,)
-
-
-@app.cell
-def _(capex_all, clean__out_ferc1__yearly_all_plants, opex_all):
-    def merge_two_models(**kwargs):
-        labX, labY = tuple(k for k in kwargs)
-        results = (
-            kwargs[labX]
-            .merge(kwargs[labY], on="column", suffixes=[f"_{lab}" for lab in kwargs])
-            .merge(
-                clean__out_ferc1__yearly_all_plants[opex_all + capex_all]
-                .sum()
-                .reset_index(name="total")
-                .rename(columns={"index": "column"}),
-                on="column",
-            )
-            .assign(type="capex")
-        )
-        results.loc[results.column.str.startswith("opex_"), "type"] = "opex"
-        return results
-
-    return (merge_two_models,)
-
-
-@app.cell
-def _(alt, merge_two_models):
-    def make_compare_model_chart(**kwargs):
-        labX, labY = tuple(k for k in kwargs)
-
-        results = merge_two_models(**kwargs)
-
-        base = alt.Chart(
-            results,
-            title=f"R-squared using {labY} vs {labX} model",
-        )
-        points = base.mark_point().encode(
-            x=alt.X(f"R-squared_{labX}").scale(domain=[0, 1]),
-            y=alt.Y(f"R-squared_{labY}").scale(domain=[0, 1]),
-            color="type",
-            tooltip="column",
-        )
-        xey = (
-            alt.Chart()
-            .mark_rule(strokeDash=[2, 2])
-            .encode(
-                x=alt.value(0),
-                y=alt.value("height"),
-                x2=alt.value("width"),
-                y2=alt.value(0),
-            )
-        )
-        return points + xey
-
-    return (make_compare_model_chart,)
-
-
-@app.cell
-def _(summarize_arbitrary_model, summarize_linear_model, warnings):
-    all_models = {}
-    all_results = {}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        for key, summary in {
-            "planttype": summarize_linear_model(["plant_type"]),
-            "netgen": summarize_linear_model(["net_generation_mwh"]),
-            "netgen + report_year": summarize_linear_model(
-                ["net_generation_mwh", "report_year"]
-            ),
-            "netgen + planttype": summarize_linear_model(
-                ["net_generation_mwh", "plant_type"]
-            ),
-            "netgen X planttype": summarize_arbitrary_model(
-                ["net_generation_mwh", "plant_type"], "plant_type * net_generation_mwh"
-            ),
-            "capacity": summarize_linear_model(["capacity_mw"]),
-            "capacity + planttype": summarize_linear_model(
-                ["capacity_mw", "plant_type"]
-            ),
-            "kitchen sink": summarize_linear_model(
-                [
-                    "net_generation_mwh",
-                    "capacity_factor",  # eh
-                    "capacity_mw",  # meh
-                    "plant_hours_connected_while_generating",  # nah
-                    "installation_year",  # probably not
-                    "peak_demand_mw",  # eh
-                    "construction_year",
-                    "avg_num_employees",
-                    "plant_type",
-                    "report_year",
-                ]
-            ),
-        }.items():
-            all_models[key] = summary[0]
-            all_results[key] = summary[1]
-    return all_models, all_results
-
-
-@app.cell
-def _(all_models, mo):
-    model_selector = mo.ui.dropdown(
-        options=all_models.keys(), value="netgen", label="Select model:"
-    )
-    modelX_selector = mo.ui.dropdown(
-        options=all_models.keys(), value="planttype", label="Select model for X axis:"
-    )
-    modelY_selector = mo.ui.dropdown(
-        options=all_models.keys(), value="netgen", label="Select model for Y axis:"
-    )
-    return modelX_selector, modelY_selector, model_selector
-
-
-@app.cell
-def _(mo):
-    def display_summarize_results(df):
-        return mo.ui.table(
-            df.sort_values(by="R-squared", ascending=False).reset_index(drop=True),
-            pagination=False,
-            selection=None,
-        )
-
-    return (display_summarize_results,)
-
-
-@app.cell
-def _(all_models, all_results, display_summarize_results, mo, model_selector):
-    selected_model_correlates = list(all_models[model_selector.value].keys())
-    model_correlate_selector = mo.ui.dropdown(
-        options=selected_model_correlates,
-        value=selected_model_correlates[0],
-        label="correlate",
-    )
-    mo.vstack(
-        [
-            mo.md("### Model results"),
-            model_selector,
-            display_summarize_results(all_results[model_selector.value]),
-        ]
-    )
-    return (model_correlate_selector,)
-
-
-@app.cell
-def _(all_models, mo, model_correlate_selector, model_selector):
-    mo.accordion(
-        {
-            "Model details": mo.vstack(
-                [
-                    mo.hstack(
-                        [
-                            mo.md("Select"),
-                            model_correlate_selector,
-                        ],
-                        justify="start",
-                        gap=0.25,
-                    ),
-                    mo.plain_text(
-                        str(
-                            all_models[model_selector.value][
-                                model_correlate_selector.value
-                            ].summary()
-                        )
-                    ),
-                ]
-            )
-        }
-    )
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    #### Observations
+    ## Across plants conclusions
 
-    * We have multicollinearity problems: netgen and capacity are our best variable/fixed indicators but they are both too correlated with plant type. We know this because our *condition* number is quite high for all expense columns. To address this we might want to manually split the `plant_type` enum into a set of binary flags, and drop the ones that don't improve predictive power.
+    * Plant type matters deeply
+    * `capacity_mw` and `net_generation_mwh` are too entangled across plants; any signal about fixed-ness or variability is easily lost in the differences between large and small plants.
+    * The correlation coefficients aren't that great across plants, for most expense columns.
+    * It's worth looking at a within-plants model to see if that reveals a clearer relationship.
     """)
-
-
-@app.cell
-def _(mo, modelX_selector, modelY_selector):
-    mo.vstack(
-        [
-            mo.md("### Model comparisons"),
-            modelX_selector,
-            modelY_selector,
-        ]
-    )
-
-
-@app.cell
-def _(
-    all_results,
-    make_compare_model_chart,
-    mo,
-    modelX_selector,
-    modelY_selector,
-):
-    mo.stop(
-        modelX_selector.value == modelY_selector.value,
-        mo.md("X and Y axis model selections must be different.").style(
-            background="#FEE"
-        ),
-    )
-    model_comparison_config = {
-        modelX_selector.value: all_results[modelX_selector.value],
-        modelY_selector.value: all_results[modelY_selector.value],
-    }
-    make_compare_model_chart(**model_comparison_config)
-    return (model_comparison_config,)
-
-
-@app.cell
-def _(mo):
-    exclude_subtotals_selector = mo.ui.checkbox(label="Exclude subtotal columns")
-    return (exclude_subtotals_selector,)
-
-
-@app.cell
-def _(
-    exclude_subtotals_selector,
-    merge_two_models,
-    model_comparison_config,
-    subtotals,
-):
-    model_comparison_df = merge_two_models(**model_comparison_config)
-    if exclude_subtotals_selector.value:
-        model_comparison_df = model_comparison_df.loc[
-            ~model_comparison_df.column.isin(k for k in subtotals if subtotals[k])
-        ]
-    # model_comparison_df
-    return (model_comparison_df,)
-
-
-@app.cell
-def _(exclude_subtotals_selector, mo):
-    mo.vstack(
-        [
-            mo.md("### Coverage"),
-            mo.md(
-                "For a particular model, if we categorize all columns with an R-squared value meeting some threshold, how much of the total expenditures are captured?"
-            ),
-            exclude_subtotals_selector,
-        ]
-    )
-
-
-@app.cell
-def _(alt, mo, model_comparison_config, model_comparison_df):
-    mo.hstack(
-        [
-            alt.Chart(
-                (
-                    model_comparison_df.sort_values(by=var, ascending=False)[
-                        ["column", var, "total", "type"]
-                    ]
-                    .set_index(["column", "type"])
-                    .assign(
-                        cu_total=lambda x: x.groupby("type").total.cumsum(),
-                        pct_total=lambda x: (
-                            x.cu_total / x.groupby("type").total.sum() * 100
-                        ),
-                    )
-                    .reset_index()
-                ),
-                title=alt.Title(
-                    "Total expenses captured vs fit threshold", subtitle=f"{st} model"
-                ),
-            )
-            .mark_line()
-            .encode(
-                x=alt.X(var).scale(domain=[0, 1]),
-                y=alt.Y("pct_total").scale(domain=[0, 100]),
-                color="type",
-                tooltip="column",
-            )
-            for var, st in [
-                (f"R-squared_{lab}", lab) for lab in model_comparison_config
-            ]
-        ]
-    )
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     # Within plants
+
+    Let's see what happens if we compare only measurements that all belong to the same plant.
     """)
-
-
-@app.cell
-def _(clean__out_ferc1__yearly_all_plants):
-    clean__out_ferc1__yearly_all_plants.columns
 
 
 @app.cell
@@ -1136,7 +564,7 @@ def _(
                 "plant_id_pudl",
             ]
         )
-        .agg(["mean", "var", "count"])
+        .agg(["mean", "var", "count"])  # NB this definitely double-counts subtotals
     )
     agg_within_plants.columns = agg_within_plants.columns.droplevel(0)
     agg_within_plants = agg_within_plants.loc[
@@ -1157,7 +585,6 @@ def _(
     pd,
     withinplants_subset,
 ):
-    # def compute_timeseries_options(expense):
     def compute_timeseries_filter():
         options = ["report_year", "installation_age", "construction_age"]
         timeseries_filter_linelevel = (
@@ -1240,8 +667,10 @@ def _(clean__out_ferc1__yearly_all_plants):
     )
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(pd):
+    """Utility for building a stratified random sample of entries."""
+
     random_state = {"seed": 314159}
 
     def keep_random_true(ser, n=10):
@@ -1289,7 +718,7 @@ def collect_or(masks):
     return result
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(
     clean__out_ferc1__yearly_all_plants,
     each_plant_type,
@@ -1301,6 +730,10 @@ def _(
     random_state,
     select_withinplants_subset,
 ):
+    """Stratified sample.
+
+    Not currently in active use but we may want to bring it back for prototyping nex phase."""
+
     withinplants_subset = clean__out_ferc1__yearly_all_plants.index
     if select_withinplants_subset.value == "sample":
         random_state["seed"] = 314159
@@ -1330,14 +763,6 @@ def _(
                 )
             ]
         )
-    # withinplants_subset.isna().sum()
-    # for i,m in enumerate(withinplants_subset):
-    #     print((i, m.shape[0], m.isna().sum()))
-    # x=pd.Series(False, index=withinplants_subset[0].index)
-    # x.index
-    # # x.iloc[withinplants_subset[-1][withinplants_subset[-1]].index] = True
-    # x.loc[withinplants_subset[-1][withinplants_subset[-1]].index] = True
-    # collect_or(withinplants_subset)
     return (withinplants_subset,)
 
 
@@ -1379,13 +804,9 @@ def _(
             temp_eda_ts["series"] = temp_eda_ts["series"].str.cat(
                 temp_eda_ts[t].astype("str"), sep="|"
             )
-        # .dropna(subset="ts")
     temp_eda_ts = temp_eda_ts.sort_values(
         ["series", select_withinplants_timeseries.value]
     )
-    # TODO:
-    # 1 plot of straight error timeseries by plant
-    # new plot of average error timeseries -- groupby ts.value then mean() over plants
     return (temp_eda_ts,)
 
 
@@ -1409,7 +830,6 @@ def _(
         )
         .reset_index()
     )
-    # temp_eda_ts_avg
     return (temp_eda_ts_avg,)
 
 
@@ -1418,7 +838,6 @@ def _(agg_within_plants, select_withinplants_expense):
     temp_eda_agg = agg_within_plants.loc[
         select_withinplants_expense.value
     ].reset_index()
-    temp_eda_agg.dropna()
     return (temp_eda_agg,)
 
 
@@ -1434,39 +853,21 @@ def _(select_withinplants_timeseries):
         )
 
 
-@app.cell
-def _(clean__out_ferc1__yearly_all_plants, withinplants_subset):
-    clean__out_ferc1__yearly_all_plants.loc[
-        withinplants_subset, ["plant_id_pudl", "report_year", "net_generation_mwh"]
-    ].sort_values(
-        [
-            "plant_id_pudl",
-            "report_year",
-        ]
-    )
-
-
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
     ## Exploratory Data Analysis
 
-    We want to know if, for each plant, a particular category of expense is *consistent over time* (fixed) or *changes based on how much electricity is generated* (variable).
+    We naively expect fixed expenses to have a lower statistical variance than variable expenses. We will examine and compare typical statistical variance of presumed-fixed and presumed-variable expense categories.
 
-    We expect fixed expenses to have a lower statistical variance than variable expenses. We will examine and compare typical statistical variance of presumed-fixed and presumed-variable expense categories.
-
-    We expect a plant average to adequately estimate fixed expenses, with sample errors distributed randomly. We expect variable expenses to exhibit *time-dependent deviation* from the plant average. We will examine sample error as a time series and look for time-dependent patterns. It is possible that some fixed costs experience periodicity longer than a year, especially relative to the plant's construction date or most recent equipment installation date. We will include the construction age and installation age in addition to report year.
-
-    We expect most plants to exhibit the same fixed/variable behaviors across expense categories (in other words, we would be surprised if the expenses in a particular column were fixed for half the plants and variable for the other half). It is useful to flag if the expense patterns for a plant are aberrant/unusual/atypical. Where possible we will attempt to plot plants relative to one another to highlight clustering and outliers. We can normalize expenditures using the plant average and variance in order to place plants of different sizes on the same visual scale, without distorting time-dependent patterns.
-
-    There are many hundreds of plants. To reduce visual noise we can examine a random sample designed to cover the space in ways that feel relevant (plants constructed in different time periods, last active in different time periods, with different capacities, in light or heavy use, and of different technology types). The sample is not guaranteed to be representative or proportional, so use caution when drawing conclusions that depend on relative density of identified patterns.
+    Each point below is one expense column for one plant.
     """)
 
 
 @app.cell
-def _(agg_within_plants, alt, mo):
-    def all_vars_one_chart():
-        df = agg_within_plants.reset_index().dropna().loc[lambda x: x["mean"] > 0]
+def _(agg_within_plants, alt, capex_all, mo, opex_all):
+    def all_vars_one_chart(df):
+        df = df.dropna().loc[lambda x: x["mean"] > 0]
         return mo.ui.altair_chart(
             alt.Chart(
                 df,
@@ -1476,103 +877,50 @@ def _(agg_within_plants, alt, mo):
             )
             .mark_point(size=0.5, opacity=0.8)
             .encode(
-                x=alt.X("mean").scale(type="log", domain=(10, 1e9)),
+                x=alt.X("mean").scale(type="log", domain=(10, 1e10)),
                 y=alt.Y("var").scale(type="log", domain=(10, 1e19)),
-                # tooltip="plant_id_pudl",
+                tooltip=["variable", "plant_id_pudl"],
                 color="variable",
             )
         )
 
-    all_vars_one_chart()
+    def split_opex_capex():
+        df = agg_within_plants.reset_index()
+        return [
+            all_vars_one_chart(df.loc[df.variable.isin(opex_all)]),
+            all_vars_one_chart(df.loc[df.variable.isin(capex_all)]),
+        ]
+
+    mo.hstack(split_opex_capex())
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Result: mean and variance show minor differences only; there's not enough signal here to continue this line of inquiry.
+
+    Next, we want to amplify fixed/variable patterns among plants of different sizes. If we subtract the average within each plant from each of its expenses, we can examine the error to the mean as a time series for each plant.
+    """)
 
 
 @app.cell
 def _(
     alt,
-    clean__out_ferc1__yearly_all_plants,
     mo,
-    pd,
     select_withinplants_expense,
     select_withinplants_normalization,
-    select_withinplants_subset,
     select_withinplants_timeseries,
-    temp_eda_agg,
     temp_eda_ts,
     temp_eda_ts_avg,
-    withinplants_subset,
 ):
-    def debug_netgen():
-        dfg = clean__out_ferc1__yearly_all_plants.loc[withinplants_subset].groupby(
-            select_withinplants_timeseries.value
-        )
-        dfg = pd.concat(
-            [
-                dfg.net_generation_mwh.sum(),
-                dfg.plant_id_pudl.nunique(),
-                dfg.capacity_mw.sum(),
-            ],
-            axis="columns",
-        ).reset_index()
-        base = alt.Chart(
-            dfg,
-            title=alt.Title(
-                "Total net generation, plant count, and total capacity",
-                subtitle=f"over {select_withinplants_timeseries.value}",
-            ),
-        )
-        return (
-            base.mark_line().encode(
-                x=alt.X(select_withinplants_timeseries.value).scale(zero=False),
-                y="net_generation_mwh",
-            )
-            + base.mark_line(color="grey", opacity=0.5).encode(
-                x=alt.X(select_withinplants_timeseries.value).scale(zero=False),
-                y=alt.Y(
-                    "capacity_mw",
-                    axis=alt.Axis(title="Total capacity (MW)", orient="right"),
-                ),
-                #  y=alt.Y(
-                #      "plant_id_pudl",
-                #      axis=alt.Axis(title="Number of plants reporting", orient="right")
-                # ),
-            )
-            + base.mark_line(color="orange", opacity=0.5).encode(
-                x=alt.X(select_withinplants_timeseries.value).scale(zero=False),
-                y=alt.Y(
-                    "plant_id_pudl",
-                    axis=None,  # alt.Axis(title="Number of plants reporting", orient="right")
-                ),
-            )
-        ).resolve_scale(y="independent")
-
     mo.vstack(
         [
-            mo.hstack(
-                [mo.md("Select plant subset:"), select_withinplants_subset],
-                justify="start",
-            ),
             mo.hstack(
                 [
                     mo.md("Select expense column:"),
                     select_withinplants_expense,
                 ],
                 justify="start",
-            ),
-            mo.hstack(
-                [
-                    mo.ui.altair_chart(
-                        alt.Chart(
-                            temp_eda_agg,
-                            title=alt.Title(
-                                "Within-plants mean and variance",
-                                subtitle=f"{select_withinplants_expense.value}; n={temp_eda_agg.dropna().shape[0]}",
-                            ),
-                        )
-                        .mark_point()
-                        .encode(x="mean", y="var", tooltip="plant_id_pudl")
-                    ),
-                    mo.ui.altair_chart(debug_netgen()),
-                ]
             ),
             mo.hstack(
                 [
@@ -1632,71 +980,174 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Observations
+    Result:
+    * Some expense columns show time-dependent variation.
+    * Some plants exhibit consistently unusual behavior:
+      * in `opex_coolants` plants 161 and 77
+      * in `opex_engineering` plant 616
+      * in `opex_hydraulic` plant 8552
+      * in `opex_misc_power` plant 161
+      * in `opex_misc_steam` plant 161
+      * in `opex_rents` plant 184
+      * in `opex_transfer` plants 315 and 597
+    * `capex_` columns are suspiciously consistent. It looks like these correspond to FERC form fields expressed as "balance" which is a cumulative amount, which we are not prepared to convert to an annual amount. We will exclude capex columns from the remainder of the analysis and give an option to revisit in a follow-up.
 
-    * There are no easy obvious mean-variance clusterings.
-    * Total net generation goes down over time. This is extremely unexpected and suggests something is not right.
-      * Hypothesis: If a lower *share* of generation is reported to FERC over time. Test: plot total plant count / total plant capacity over time and see if the decrease is mirrored there.
-    * The majority of capex columns show steady increase over time. ~~We may need to adjust our definition of "fixed".~~ The *steadyness* of this increase is strong evidence for fixed-ness.
-    * Many opex columns have more interesting curves, not just increasing but decreasing as well.
-      * Particular weirdo: opex_transfer (might disappear if we throw out plant 597 though)
-    * Some opex columns show random variation (rents, steam_other)
-    * Outliers in the mean-variance plot do not match the outliers in the error time series plot -- the error time series plot is probably more trustworthy if we want to do a pruning pass.
-    * Most expense columns have at least one "wtf" point for at least one plant
+    If we divide the error to the mean by the standard deviation within each plant, we can examine whether a year with higher-than-average expenses also has higher-than-average generation, for each plant, irrespective of plant size. Strong diagonal patterns will indicate correlation between the expense and generation.
     """)
 
 
 @app.cell
-def _(clean__out_ferc1__yearly_all_plants):
-    clean__out_ferc1__yearly_all_plants.plant_id_pudl.value_counts()
-
-
-@app.cell
-def _(capex_all, clean__out_ferc1__yearly_all_plants, opex_all):
-    plant_124 = (
-        clean__out_ferc1__yearly_all_plants.loc[
-            clean__out_ferc1__yearly_all_plants.plant_id_pudl == 124,
-            ["report_year", "utility_id_pudl", "plant_name_ferc1", "net_generation_mwh"]
+def _(clean__out_ferc1__yearly_all_plants, opex_all):
+    agg_by_plant_year_var = (
+        clean__out_ferc1__yearly_all_plants[
+            ["plant_id_pudl", "plant_type", "report_year", "net_generation_mwh"]
             + opex_all
-            + capex_all,
         ]
-        .set_index(["report_year", "utility_id_pudl", "plant_name_ferc1"])
-        .sort_index()
-    )
-    plant_124_netgen = plant_124[["net_generation_mwh"]]
-    plant_124 = (
-        plant_124.drop(columns="net_generation_mwh")
-        .melt(ignore_index=False)
-        .dropna(subset="value")
-        .set_index("variable", append=True)
-    )
-    plant_124_by_year = (
-        plant_124.groupby(["report_year", "variable"])
+        .groupby(["plant_id_pudl", "plant_type", "report_year"])
         .sum()
+        .melt(ignore_index=False)
+        .dropna()
         .reset_index()
-        .merge(
-            plant_124_netgen.groupby("report_year").sum().reset_index(),
-            on="report_year",
+    )
+    est_by_plant_var = (
+        agg_by_plant_year_var.drop(columns="report_year")
+        .groupby(["plant_id_pudl", "plant_type", "variable"])
+        .agg(["mean", "std"])
+        .rename(
+            columns={("value", "mean"): "value_mean", ("value", "std"): "value_std"}
         )
     )
-    # plant_124_netgen.loc[~plant_124_netgen.plant_name_ferc1.str.contains("total")]
-    return (plant_124_by_year,)
+    est_by_plant_var.columns = ["mean", "std"]
+    norm_ts = (
+        agg_by_plant_year_var.merge(
+            est_by_plant_var.reset_index(),
+            on=["plant_id_pudl", "plant_type", "variable"],
+        )
+        .assign(value=lambda x: (x["value"] - x["mean"]) / x["std"])
+        .drop(columns=["mean", "std"])
+        .set_index(["plant_id_pudl", "variable", "plant_type", "report_year"])
+    )
+    return (norm_ts,)
 
 
 @app.cell
-def _(alt, mo, plant_124_by_year):
+def _(alt, mo, norm_ts, select_withinplants_expense):
     mo.vstack(
         [
+            select_withinplants_expense,
             mo.ui.altair_chart(
-                alt.Chart(plant_124_by_year)
-                .mark_line(point=True)
+                alt.Chart(norm_ts.value.unstack(level="variable").reset_index())
+                .mark_point(opacity=0.5, size=0.5)
                 .encode(
-                    x="net_generation_mwh",
-                    y="value",
-                    tooltip=["report_year", "variable"],
-                    color="variable",
+                    alt.X("net_generation_mwh"),
+                    alt.Y(select_withinplants_expense.value),
+                    alt.Color("plant_type:N"),
+                    alt.Tooltip(["plant_id_pudl", "report_year"]),
                 )
+            ),
+        ]
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    Result: Almost no strong diagonals. `opex_fuel`, `opex_production_total` (which includes fuel), and possibly `opex_generation_misc` are the only contenders.
+    """)
+
+
+@app.cell(hide_code=True)
+def _(mo, norm_ts):
+    """Plant selector for scribble charts not used."""
+    select_prolific_plants = mo.ui.dropdown(
+        options=[
+            int(x)
+            for x in norm_ts.reset_index()
+            .plant_id_pudl.value_counts()
+            .head(10)
+            .reset_index()
+            .plant_id_pudl
+        ],
+        value=617,
+    )
+    return (select_prolific_plants,)
+
+
+@app.cell(hide_code=True)
+def _(alt, capex_all, mo, norm_ts, opex_all, select_prolific_plants):
+    """Scribble charts not used."""
+    mo.stop(True)
+
+    def plant_scribble(df):
+        return (
+            df.drop("net_generation_mwh")
+            .reset_index()
+            .merge(
+                df.loc["net_generation_mwh"].rename(
+                    columns={
+                        "value": "net_generation_mwh",
+                    }
+                ),
+                on=["plant_type", "report_year"],
             )
+            .dropna()
+        )
+
+    def netgen_and_isin(isin):
+        return (
+            norm_ts.loc[select_prolific_plants.value]
+            .reset_index()
+            .loc[lambda x: x.variable.isin(isin) | (x.variable == "net_generation_mwh")]
+            .set_index("variable")
+        )
+
+    mo.vstack(
+        [
+            mo.hstack(
+                [
+                    mo.md("Select a plant ID:"),
+                    select_prolific_plants,
+                ],
+                justify="start",
+            ),
+            mo.hstack(
+                [
+                    mo.ui.altair_chart(
+                        alt.Chart(
+                            plant_scribble(netgen_and_isin(opex_all)),
+                            title=alt.Title(
+                                "Normalized expenses vs net generation",
+                                subtitle=f"Plant {select_prolific_plants.value}; opex columns",
+                            ),
+                        )
+                        .mark_line(opacity=0.5)
+                        .encode(
+                            alt.X("net_generation_mwh"),
+                            alt.Y("value"),
+                            alt.Color("variable:N"),
+                            alt.Tooltip(["variable", "report_year"]),
+                            order="report_year",
+                        )
+                    ),
+                    mo.ui.altair_chart(
+                        alt.Chart(
+                            plant_scribble(netgen_and_isin(capex_all)),
+                            title=alt.Title(
+                                "Normalized expenses vs net generation",
+                                subtitle=f"Plant {select_prolific_plants.value}; capex columns",
+                            ),
+                        )
+                        .mark_line(opacity=0.5)
+                        .encode(
+                            alt.X("net_generation_mwh"),
+                            alt.Y("value"),
+                            alt.Color("variable:N"),
+                            alt.Tooltip(["variable", "report_year"]),
+                            order="report_year",
+                        )
+                    ),
+                ]
+            ),
         ]
     )
 
@@ -1711,15 +1162,15 @@ def _(mo):
 @app.cell
 def _(clean__out_ferc1__yearly_all_plants, opex_all):
     def make_withinplants_df():
-        x1 = (
-            clean__out_ferc1__yearly_all_plants[
-                ["report_year", "plant_id_pudl", "net_generation_mwh"] + opex_all
-            ]  # + capex_all]
-        )
+        x1 = clean__out_ferc1__yearly_all_plants[
+            ["report_year", "plant_id_pudl", "plant_type", "net_generation_mwh"]
+            + opex_all
+            # + capex_all
+        ]
         return (
             x1.drop(columns="net_generation_mwh")
             .melt(
-                id_vars=["report_year", "plant_id_pudl"],
+                id_vars=["report_year", "plant_id_pudl", "plant_type"],
                 ignore_index=False,
                 var_name="expense",
                 value_name="expenditure",
@@ -1737,10 +1188,10 @@ def _(clean__out_ferc1__yearly_all_plants, opex_all):
 def _(withinplants_df):
     def make_withinplants_corr(withinplants_df):
         df = (
-            withinplants_df.groupby(["plant_id_pudl", "expense"])
+            withinplants_df.groupby(["plant_id_pudl", "plant_type", "expense"])
             .corr()
             .reset_index()
-            .set_index(["expense", "plant_id_pudl", "level_2"])
+            .set_index(["expense", "plant_id_pudl", "plant_type", "level_3"])
             .unstack()[
                 [
                     ("expenditure", "net_generation_mwh"),
@@ -1753,7 +1204,7 @@ def _(withinplants_df):
         return df
 
     withinplants_corr = make_withinplants_corr(withinplants_df).merge(
-        withinplants_df[["expense", "plant_id_pudl"]].value_counts(),
+        withinplants_df[["expense", "plant_id_pudl", "plant_type"]].value_counts(),
         left_index=True,
         right_index=True,
     )
@@ -1763,7 +1214,6 @@ def _(withinplants_df):
 @app.cell
 def _(withinplants_corr):
     withinplants_corr_valid = withinplants_corr.dropna()
-    # withinplants_corr_valid
     return (withinplants_corr_valid,)
 
 
@@ -1859,16 +1309,18 @@ def _(alt, mo, opex_all, withinplants_corr_valid):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    If, for each plant, we compute the correlation between an expense column and net generation, we can examine the results collectively. If most plants show high correlation (near 1 or -1) between an expense column an net generation, we will be confident that that expense column measures a variable cost. If most plants show low correlation (near 0), it does not mean that column measures a fixed cost, just that this particular analysis does not suggest it is variable -- another analysis might be better suited to it.
+    If, for each entry, we compute the correlation between an expense column and net generation, we can examine the results collectively.
+    If most plants show high correlation (near 1 or -1) between an expense column and net generation, we will be confident that that expense column measures a variable cost.
+    If most plants show low correlation (near 0), it suggests the column represents a fixed cost relative to the amount of electricity generated.
 
-    Unfortunately, what we find is that very few columns show a clear pattern:
+    The results are visualized in the violin plots below. What we find is that only half the expense columns show any clear pattern at all, and vanishingly few show a clear pattern of high correlation:
     """)
 
 
 @app.cell
 def _(mo):
     select_violin_collapse = mo.ui.checkbox(
-        label="Collapse negative and positive correlations to a single scale",
+        label="Use absolute correlation; i.e., collapse negative and positive correlations to a single scale",
         value=False,
     )
     return (select_violin_collapse,)
@@ -1882,7 +1334,7 @@ def _(make_violin_chart, mo, select_violin_collapse):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    We can nevertheless group them roughly, especially if we accept that these are not pure categories and so decisions at the borders could easily go either way. For example, `opex_transfer` only appears high-ish correlated if we collapse positive and negative correlations to a single scale; many of the columns in the low-correlation list below might be considered ambiguous if their right tails were a little fatter (and vice versa); several of the columns in the ambiguous list appear high-ish correlated if you leave the positive and negative correlations on separate scales.
+    We can nevertheless group them roughly by eye, especially if we accept that decisions at the borders could easily go either way. For example, `opex_transfer` only appears high-ish correlated if we collapse positive and negative correlations to a single scale; many of the columns in the low-correlation list below might be considered ambiguous if their right tails were a little fatter (and vice versa); several of the columns in the ambiguous list appear high-ish correlated if you leave the positive and negative correlations on separate scales.
     """)
 
 
@@ -1976,16 +1428,219 @@ def _(mo):
 
 
 @app.cell
-def _():
-    return
+def _(withinplants_corr_valid, withinplants_df):
+    coverage_base = (
+        withinplants_corr_valid.loc[
+            withinplants_corr_valid["count"] > 10  # 20
+        ]
+        .assign(**{"expenditure x netgen": lambda x: abs(x["expenditure x netgen"])})
+        .merge(
+            withinplants_df.groupby(
+                [
+                    "expense",
+                    "plant_id_pudl",
+                ]
+            ).expenditure.sum(),
+            right_index=True,
+            left_index=True,
+        )
+        .reset_index()
+        .sort_values(by=["expense", "expenditure x netgen"], ascending=False)
+        .reset_index(drop=True)
+    )
+    return (coverage_base,)
+
+
+@app.cell
+def _(coverage_base, pd):
+    expense_totals = coverage_base.groupby("expense").expenditure.sum()
+    coverage_plotting_base = coverage_base.set_index("expense")[
+        ["expenditure x netgen"]
+    ]
+    corrs = [0.2, 0.4, 0.6, 0.7, 0.8, 0.9]
+
+    def compute_coverage(r2):
+        return (
+            coverage_plotting_base.gt(r2)
+            .groupby("expense")
+            .mean()
+            .merge(expense_totals, left_index=True, right_index=True)
+            .sort_values(by="expenditure x netgen", ascending=False)
+            .assign(
+                covered_expenditure=lambda x: x.expenditure.cumsum(),
+                expenditure_m=lambda x: x.expenditure / 1e6,
+            )
+            .rename(columns={"expenditure x netgen": "fr_above"})
+        )
+
+    coverage_plotting = pd.concat(
+        {r: compute_coverage(r) for r in corrs}, names=["R2", "expense"]
+    )
+    return corrs, coverage_plotting
+
+
+@app.cell
+def _(alt, coverage_plotting, mo):
+    coverage_plot = mo.ui.altair_chart(
+        alt.Chart(
+            coverage_plotting.reset_index(),
+            title=alt.Title(
+                "Coverage of candidate categorizations",
+                subtitle="Evaluated by total expenditure from expenses meeting the correlation threshold",
+            ),
+        )
+        .mark_line(point=True, opacity=0.8)
+        .encode(
+            alt.X("fr_above", title="Fraction of plants meeting R2 threshold"),
+            alt.Y("covered_expenditure", title="Expenditure covered"),
+            alt.Color("R2:N", title="R2 threshold"),
+            alt.Tooltip(["expense", "expenditure_m"]),
+        )
+        .configure_legend(orient="bottom")
+    )
+    return (coverage_plot,)
+
+
+@app.cell
+def _(corrs, coverage_plot, coverage_plotting):
+    select_R2 = coverage_plot.selections.get("legend_selection_R2", {}).get(
+        "R2", [max(corrs)]
+    )[0]
+    selected_R2_fr = (
+        coverage_plotting.loc[select_R2]
+        .sort_values("fr_above")[["fr_above", "expenditure"]]
+        .rename(columns={"fr_above": "Fraction", "expenditure": "Expenditure"})
+    )
+    return select_R2, selected_R2_fr
+
+
+@app.cell
+def _(pd):
+    def cluster(s, k=3, max_iter=500):
+        """Wee k-means clustering.
+
+        Fixed is closest to zero correlation with netgen.
+
+        Variable is closest to perfect correlation with netgen.
+
+        Indeterminate is in the middle.
+        """
+        s = s.dropna().astype(float)
+        categories = ["fixed", "indeterminate", "variable"]
+        centers = s.quantile([0, 0.5, 1])
+        centers.index = categories
+
+        for _ in range(max_iter):
+            distances = pd.concat(
+                [(s - c).abs() for c in centers], axis=1, ignore_index=True
+            )
+            distances.columns = categories
+            labels = distances.idxmin(axis=1)
+            updated = s.groupby(labels).mean().reindex(centers.index).fillna(centers)
+
+            if updated.equals(centers):
+                break
+            centers = updated
+
+        return labels
+
+    return (cluster,)
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # S & L Report Implications
+    In the plot below left, each line evaluates the categorization options for a particular threshold correlation value. Each point on the line is an expense column. The x coordinate shows what fraction of plants meet ("are compliant with") the threshold correlation for that expense column. The y coordinate shows the total expenditures covered by expense columns at that compliance level or higher. This lets us see where categorizaton decisions have the greatest impact: large vertical regions indicate that small changes to compliance behaviors will dramatically affect the total expenditures included in a category, while large horizontal regions indicate that plants would have to change their compliance behaviors by quite a bit to result in even modest changes to the total expenditures included in a category.
 
-    The [S&L Report](https://www.eia.gov/analysis/studies/powerplants/generationcost/) commissioned by the EIA in 2019 contains useful information on the statistical significance of the impact of (various factors but largely) age on capital expenditures, and to a lesser extent operations & maintenance costs. Unfortunately, most of the identified factors are only significant for specific prime movers, so incorporating them will require aggregating over the EIA-FERC1 plant parts association table.
+    A good categorization will explain as much of the total expenditures of plants as possible. We want the variable category boundary as high as possible, and the fixed category boundary as low as possible.
+
+    A stable categorization will explain about the same amount of total expenditures as more data arrives in the future. We want category boundaries to avoid vertical areas of the chart.
+
+    Clicking one of the R2 thresholds in the legend will select it and display a candidate categorization that automatically clusters expense columns into fixed, indeterminate, and variable cost categories. We use a clustering technique called K-means, which prioritizes placing category boundaries on the horizontal areas and away from the vertical areas of the chart. The expenditures covered by the variable category are unaffected by the choice of R2 threshold; the only expenses which are credibly correlated with net generation are those that include fuel. The expenditures covered by the fixed category depend on the choice of R2 threshold.
+    """)
+
+
+@app.cell
+def _(cluster, coverage_plot, mo, pd, select_R2, selected_R2_fr):
+    selected_R2_cat = pd.concat(
+        [
+            cluster(selected_R2_fr.iloc[:, 0]).rename("Category"),
+            selected_R2_fr,
+        ],
+        axis=1,
+    )
+    decruft = {
+        "selection": None,
+        "show_column_summaries": False,
+        "show_search": False,
+        "show_data_types": False,
+        "page_size": 30,
+    }
+
+    mo.hstack(
+        [
+            mo.vstack(
+                [
+                    coverage_plot,
+                    mo.md("A rough guide to R2 values:"),
+                    mo.plain(
+                        pd.DataFrame(
+                            {
+                                "R2": ["0-0.2", "0.2-0.4", "0.4-0.6", "0.6-0.8"],
+                                "Interpretation": [
+                                    "Very weak relationship",
+                                    "Weak relationship",
+                                    "Moderate relationship",
+                                    "Strong relationship",
+                                ],
+                            },
+                            # **decruft
+                        ).set_index("R2")
+                    ),
+                ]
+            ),
+            mo.vstack(
+                [
+                    mo.md(
+                        f"Select an R2 threshold to view categorization. Showing {select_R2}."
+                    ),
+                    mo.ui.table(
+                        selected_R2_cat.groupby("Category")
+                        .Expenditure.sum()
+                        .reset_index(),
+                        header_tooltip={
+                            "Expenditure": "Total expenditure covered by this category",
+                        },
+                        **decruft,
+                    ),
+                    mo.md("Detailed categorization:"),
+                    mo.ui.table(
+                        selected_R2_cat.reset_index(),
+                        format_mapping={"Fraction": "{:.4f}".format},
+                        column_widths={
+                            "Category": 70,
+                            "Fraction": 70,
+                        },
+                        header_tooltip={
+                            "Fraction": "Fraction of plants meeting threshold",
+                            "Expenditure": "Total expenditure tracked for this expense column",
+                        },
+                        **decruft,
+                    ),
+                ]
+            ),
+        ]
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # Research
+
+    ## S & L Report
+
+    The [S&L Report](https://www.eia.gov/analysis/studies/powerplants/generationcost/) commissioned by the EIA in 2019 contains useful information on the statistical significance of the impact of (various factors but largely) age on capital expenditures, and to a lesser extent operations & maintenance costs. Unfortunately, most of the identified factors are only significant for specific prime movers, so incorporating them would require aggregating over the EIA-FERC1 plant parts association table.
 
     * ST, Coal: unit age (capex)
     * ST, Gas/oil: capacity (capex)
@@ -2002,13 +1657,25 @@ def _(mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # Next steps
+    # Conclusions
 
-    * Learn more about FERC description of each column
-    * Reduce multicollinearity
-    * Analyze outliers for patterns
-    * Dig into opex columns with weird residual patterns
-    * Go hunting for additional variables in other PUDL tables
+    * We find no annual FERC Form 1 non-fuel cost columns that consistently show a moderate to strong correlation with net generation.
+    * We find a substantial number of annual non-fuel cost columns that consistently show poor correlation with net generation. It is possible that such columns contain fixed costs.
+    * We find a substantial number of annual non-fuel cost columns show an inconsistent correlation with net generation, with some plants strongly correlated and others poorly correlated, without a clear majority/plurality.
+    """)
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    # Next steps / Future work
+
+    * We know from the EDA that plant type matters deeply. Separate by plant type and re-evaluate correlations.
+    * We know S&L found significant factors on capex for some prime movers. Join with EIA data, separate by prime mover and re-evaluate correlations.
+    * We suspect some capex columns may include variable costs. However, many of the columns denoted `capex_` in PUDL are collected by FERC as balances, not expenses. What we would want to correlate with net generation is the change in balance, not the balance itself. Constructing a difference to the previous year is complicated by well-known challenges with FERC reporting consistency from year to year. This could be somewhat eased by summing all plant expenses by year, however this would intensify any double-counting effects.
+    * Evaluate impact of double-counting; potentially attempt to eliminate.
+    * Investigate divergent plants identified in the within-plants EDA.
+    * Compute a proxy for operating hours by cumulatively summing `plant_hours_connected_while_generating` from install date onward. Swap this for net generation and re-evaluate correlations.
     """)
 
 
