@@ -41,7 +41,7 @@ pandas = "*"
 polars = ">=2.2.0,<3"
 pyarrow = "*"
 pydantic = "*"
-statsmodels = ">=0.15.0,<0.16"
+openpyxl = "*"
 
 [feature.wasm-test.dependencies]
 pytest = "*"
