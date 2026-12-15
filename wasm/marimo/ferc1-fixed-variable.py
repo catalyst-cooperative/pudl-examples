@@ -24,7 +24,6 @@ def _(mo):
     * Determine the relative usefulness of columns other than the 23 cost columns and `net_generation_mwh`, particularly `capacity_mw` and `plant_type`
     * Identify potential directions for a Phase II SOW
     """)
-    return
 
 
 @app.cell
@@ -32,7 +31,6 @@ def _(mo):
     mo.md(
         "**Caution: Expect double-counting.**\n\nDue to the preponderance of inconsistently-marked subtotals in FERC1 data, we must consider all aggregated expenses and generation below to be overestimates."
     ).callout(kind="danger")
-    return
 
 
 @app.cell
@@ -74,7 +72,10 @@ def _(out_ferc1__yearly_all_plants):
     opex_all = [
         c
         for c in out_ferc1__yearly_all_plants.columns
-        if c.startswith("opex_") and not c.endswith("_per_mwh") and c != "opex_production_total" and c != "opex_total_nonfuel"
+        if c.startswith("opex_")
+        and not c.endswith("_per_mwh")
+        and c != "opex_production_total"
+        and c != "opex_total_nonfuel"
     ]
     capex_all = [
         c
@@ -149,7 +150,6 @@ def _(capex_all, opex_all):
         "opex_production_before_pumping",
         "opex_pumping",
     ]
-    return
 
 
 @app.cell
@@ -200,7 +200,6 @@ def _(mo):
 
     There are hundreds of plants that report the FERC Form 1. Given a choice between a within-plants model and one that works across plants, the across-plants model will be simpler, less prone to overfitting, and more durable, so we'll start there.
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -226,7 +225,6 @@ def _(mo):
     * `capacity_mw` - different sizes of plant may display different fixed/variable cost behaviors
     * `avg_num_employees` - same, but measuring size by staffing requirements
     """)
-    return
 
 
 @app.cell
@@ -300,13 +298,11 @@ def _(
             additional_selector,
         ]
     )
-    return
 
 
 @app.cell
 def _(column_scatter_chart_fixed, column_scatter_chart_variable, mo):
     mo.hstack([column_scatter_chart_variable, column_scatter_chart_fixed])
-    return
 
 
 @app.cell
@@ -337,7 +333,6 @@ def _(column_scatter_chart_fixed, column_scatter_chart_variable, mo):
             ),
         ]
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -353,7 +348,6 @@ def _(mo):
     * Capacity factor not a good variable-costs indicator
     * Installation and construction age not obviously useful here
     """)
-    return
 
 
 @app.cell
@@ -508,13 +502,11 @@ def _(mo):
 
     In the righthand plot we demonstrate that these correlations vary significantly by plant type. Click a point in the left plot to drill into that column in the righthand plot. Each point represents a plant type within that expense column. We expect most plant types to lie in the north or south quadrant for capex columns, and most plant types to lie in the east or west quadrant for opex columns. However, even columns which seem unambiguously correlated with our variable-cost indicator in the left plot have some plant types appearing in the north or south quadrant in the righthand plot.
     """)
-    return
 
 
 @app.cell
 def _(corr_chart, mo, pt_corr_chart):
     mo.hstack([corr_chart, pt_corr_chart], justify="start")
-    return
 
 
 @app.cell(hide_code=True)
@@ -544,7 +536,6 @@ def _(mo):
     * The correlation coefficients aren't that great across plants, for most expense columns.
     * It's worth looking at a within-plants model to see if that reveals a clearer relationship.
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -554,7 +545,6 @@ def _(mo):
 
     Let's see what happens if we compare only measurements that all belong to the same plant.
     """)
-    return
 
 
 @app.cell
@@ -864,8 +854,6 @@ def _(select_withinplants_timeseries):
             }
         )
 
-    return
-
 
 @app.cell(hide_code=True)
 def _(mo):
@@ -876,7 +864,6 @@ def _(mo):
 
     Each point below is one expense column for one plant.
     """)
-    return
 
 
 @app.cell
@@ -907,7 +894,6 @@ def _(agg_within_plants, alt, capex_all, mo, opex_all):
         ]
 
     mo.hstack(split_opex_capex())
-    return
 
 
 @app.cell(hide_code=True)
@@ -917,7 +903,6 @@ def _(mo):
 
     Next, we want to amplify fixed/variable patterns among plants of different sizes. If we subtract the average within each plant from each of its expenses, we can examine the error to the mean as a time series for each plant.
     """)
-    return
 
 
 @app.cell
@@ -992,7 +977,6 @@ def _(
             ),
         ]
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -1012,7 +996,6 @@ def _(mo):
 
     If we divide the error to the mean by the standard deviation within each plant, we can examine whether a year with higher-than-average expenses also has higher-than-average generation, for each plant, irrespective of plant size. Strong diagonal patterns will indicate correlation between the expense and generation.
     """)
-    return
 
 
 @app.cell
@@ -1066,7 +1049,6 @@ def _(alt, mo, norm_ts, select_withinplants_expense):
             ),
         ]
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -1074,7 +1056,6 @@ def _(mo):
     mo.md(r"""
     Result: Almost no strong diagonals. `opex_fuel`, `opex_production_total` (which includes fuel), and possibly `opex_generation_misc` are the only contenders.
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1171,7 +1152,6 @@ def _(alt, capex_all, mo, norm_ts, opex_all, select_prolific_plants):
             ),
         ]
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -1179,7 +1159,6 @@ def _(mo):
     mo.md(r"""
     ## Correlation analysis
     """)
-    return
 
 
 @app.cell
@@ -1254,8 +1233,6 @@ def _(alt, mo, withinplants_corr_valid):
             .mark_boxplot()
             .encode(x=alt.X("expenditure x netgen", title="correlation"), y="expense")
         )
-
-    return
 
 
 @app.cell
@@ -1340,7 +1317,6 @@ def _(mo):
 
     The results are visualized in the violin plots below. What we find is that only half the expense columns show any clear pattern at all, and vanishingly few show a clear pattern of high correlation:
     """)
-    return
 
 
 @app.cell
@@ -1355,7 +1331,6 @@ def _(mo):
 @app.cell
 def _(make_violin_chart, mo, select_violin_collapse):
     mo.vstack([select_violin_collapse, make_violin_chart(select_violin_collapse.value)])
-    return
 
 
 @app.cell(hide_code=True)
@@ -1363,7 +1338,6 @@ def _(mo):
     mo.md(r"""
     We can nevertheless group them roughly by eye, especially if we accept that decisions at the borders could easily go either way. For example, `opex_transfer` only appears high-ish correlated if we collapse positive and negative correlations to a single scale; many of the columns in the low-correlation list below might be considered ambiguous if their right tails were a little fatter (and vice versa); several of the columns in the ambiguous list appear high-ish correlated if you leave the positive and negative correlations on separate scales.
     """)
-    return
 
 
 @app.cell
@@ -1436,7 +1410,6 @@ def _(make_violin_chart, mo, select_violin_collapse):
             ),
         ]
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -1454,7 +1427,6 @@ def _(mo):
 
     * _For an expense column E, if at least X% of the plants show an absolute correlation to net generation of Y or above, and no more than P% of the plants show an absolute correlation to net generation of Q or below, we say that column E is a variable cost._
     """)
-    return
 
 
 @app.cell
@@ -1536,9 +1508,9 @@ def _(corrs, coverage_plot, mo):
     select_R2 = mo.ui.dropdown(
         label="Select R2 threshold:",
         options=corrs,
-        value = coverage_plot.selections.get("legend_selection_R2", {}).get(
+        value=coverage_plot.selections.get("legend_selection_R2", {}).get(
             "R2", [max(corrs)]
-        )[0]
+        )[0],
     )
     return (select_R2,)
 
@@ -1597,7 +1569,6 @@ def _(mo):
 
     Clicking one of the R2 thresholds in the legend will select it and display a candidate categorization that automatically clusters expense columns into fixed, indeterminate, and variable cost categories. We use a clustering technique called K-means, which prioritizes placing category boundaries on the horizontal areas and away from the vertical areas of the chart. The expenditures covered by the variable category are unaffected by the choice of R2 threshold; the only expenses which are credibly correlated with net generation are those that include fuel. The expenditures covered by the fixed category depend on the choice of R2 threshold.
     """)
-    return
 
 
 @app.cell
@@ -1683,36 +1654,40 @@ def _(mo):
 
     The below shows a histogram of fixed:variable cost ratios, where "indeterminate" is included with fixed spending, and split out by plant type.
     """)
-    return
 
 
 @app.cell
 def _(mo):
     include_fuel = mo.ui.checkbox(label="Include fuel", value=True)
-    select_indeterminate_as = mo.ui.radio(label="Count indeterminate columns as:", options=["Fixed", "Variable", "None"], value="None")
+    select_indeterminate_as = mo.ui.radio(
+        label="Count indeterminate columns as:",
+        options=["Fixed", "Variable", "None"],
+        value="None",
+    )
     return include_fuel, select_indeterminate_as
 
 
 @app.cell
 def _(include_fuel, mo, select_indeterminate_as):
-    mo.vstack([
-        include_fuel,
-        select_indeterminate_as
-    ])
-    return
+    mo.vstack([include_fuel, select_indeterminate_as])
 
 
 @app.cell
 def _(include_fuel, select_indeterminate_as, selected_R2_cat, withinplants_df):
     def make_selected_ratios():
         df = withinplants_df.reset_index().merge(
-            selected_R2_cat.reset_index()[["expense","Category"]]
+            selected_R2_cat.reset_index()[["expense", "Category"]]
         )
         if not include_fuel.value:
             df = df.loc[df.expense != "opex_fuel"]
-        df = df.groupby(
-            ["index","report_year","plant_type","plant_id_pudl","Category"]
-        ).expenditure.sum().unstack().dropna()
+        df = (
+            df.groupby(
+                ["index", "report_year", "plant_type", "plant_id_pudl", "Category"]
+            )
+            .expenditure.sum()
+            .unstack()
+            .dropna()
+        )
         df["as_fixed"] = df["fixed"]
         if select_indeterminate_as.value == "Fixed":
             df["as_fixed"] += df["indeterminate"]
@@ -1723,10 +1698,11 @@ def _(include_fuel, select_indeterminate_as, selected_R2_cat, withinplants_df):
             df["as_total_om"] += df["indeterminate"]
         df["fv_ratio"] = df["as_fixed"] / df["as_total_om"]
         return df
+
     selected_R2_ratios_all = make_selected_ratios()
     selected_R2_ratios = selected_R2_ratios_all.loc[
-        (selected_R2_ratios_all.as_fixed >= 0) 
-        & (selected_R2_ratios_all.as_total_om >= 0) 
+        (selected_R2_ratios_all.as_fixed >= 0)
+        & (selected_R2_ratios_all.as_total_om >= 0)
         & (selected_R2_ratios_all.as_fixed <= selected_R2_ratios_all.as_total_om)
     ]
     # selected_R2_ratios.shape[0] / selected_R2_ratios_all.shape[0]
@@ -1737,21 +1713,16 @@ def _(include_fuel, select_indeterminate_as, selected_R2_cat, withinplants_df):
 @app.cell
 def _(alt, mo, selected_R2_ratios):
     mo.ui.altair_chart(
-            (
-                alt.Chart(
-                    selected_R2_ratios.reset_index()[["plant_type","fv_ratio"]],
-                    height=150
-                )
-                .mark_bar()
-                .encode(
-                    alt.X("fv_ratio:Q", bin=True),
-                    alt.Facet("plant_type:N", columns=3),
-                    y="count()",
-
-                )
-            )
+        alt.Chart(
+            selected_R2_ratios.reset_index()[["plant_type", "fv_ratio"]], height=150
+        )
+        .mark_bar()
+        .encode(
+            alt.X("fv_ratio:Q", bin=True),
+            alt.Facet("plant_type:N", columns=3),
+            y="count()",
+        )
     )
-    return
 
 
 @app.cell(hide_code=True)
@@ -1762,7 +1733,6 @@ def _(mo):
     * If we include fuel, even by generously assigning indeterminate columns to fixed spending, the only plant type where fixed spending consistently accounts for more than half of annual costs is nuclear.
     * If we don't include fuel, we get nuclear, combustion turbine, combined cycle, and internal combustion.
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1784,7 +1754,6 @@ def _(mo):
     * ST, Geothermal: nothing
     * WS/WT: capacity (capex), age (o&m)
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1794,19 +1763,6 @@ def _(mo):
 
     NEMS estimates fixed and variable O&M cost rates for ~every generating unit at every plant in the USA in a file known only as [PLTF860](https://github.com/EIAgov/NEMS/blob/main/input/emm/emm_db/PLTF860_RDB.xlsx). If we use those rates to estimate the fixed fraction of O&M costs for each entry, then compare the distribution of fixed cost ratios over total O&M expenses to the distribution we get from our proposed categorization above, we can see how wildly off we are.
     """)
-    return
-
-
-@app.cell(hide_code=True)
-def _(pd):
-    """C-NEMS FOM and VOM per region and tech; not used here."""
-    nems_fom_cost = pd.read_csv(
-        "https://github.com/EIAgov/BlueSky/raw/84b9f0cf5b24b299facef0bffc686689b0c2b83a/input/electricity/cem_inputs/FOMCost.csv"
-    ).rename(columns={"FOMCost":"fom_cost_usd_per_mw_yr"})
-    nems_generation_cost = pd.read_csv(
-        "https://github.com/EIAgov/BlueSky/raw/84b9f0cf5b24b299facef0bffc686689b0c2b83a/input/electricity/cem_inputs/SupplyPrice.csv"
-    ).rename(columns={"SupplyPrice": "generation_cost_usd_per_mwh"})
-    return
 
 
 @app.cell
@@ -1821,69 +1777,59 @@ def _(pd):
     pltf860 = pd.read_excel(
         "https://github.com/EIAgov/NEMS/raw/refs/heads/main/input/emm/emm_db/PLTF860_RDB.xlsx",
         engine="openpyxl",
-        sheet_name="V_EMM_PLTF860"
-    ).rename(
-        columns=remap_pltf
-    )[list(remap_pltf.values())]
+        sheet_name="V_EMM_PLTF860",
+    ).rename(columns=remap_pltf)[list(remap_pltf.values())]
 
     pltf860["net_generation_mwh"] = (
-        pltf860["capacity_factor"]#["Average Capacity Factor"]
-        * pltf860["nameplate_capacity_mw"]#["Name Plate Capacity (shared if multiple owners) (MW)"]
-        * 365 * 24
+        pltf860["capacity_factor"]  # ["Average Capacity Factor"]
+        * pltf860[
+            "nameplate_capacity_mw"
+        ]  # ["Name Plate Capacity (shared if multiple owners) (MW)"]
+        * 365
+        * 24
     )
     pltf860["fixed_usd"] = (
-        pltf860["fixed_om_kw"]#["fixed_om_kw_87"]
-        * pltf860["nameplate_capacity_mw"]#["Name Plate Capacity (shared if multiple owners) (MW)"]
+        pltf860["fixed_om_kw"]  # ["fixed_om_kw_87"]
+        * pltf860[
+            "nameplate_capacity_mw"
+        ]  # ["Name Plate Capacity (shared if multiple owners) (MW)"]
         * 1000
     )
     pltf860["variable_usd"] = (
-        pltf860["variable_om_mwh"]#["variable_om_mwh_87"]
+        pltf860["variable_om_mwh"]  # ["variable_om_mwh_87"]
         * pltf860["net_generation_mwh"]
     )
-    pltf860["total_om_usd"] = (
-        pltf860["fixed_usd"]
-        + pltf860["variable_usd"]
-    )
-    pltf860["fv_ratio"] = (
-        pltf860["fixed_usd"]
-        / pltf860["total_om_usd"]
-    )
+    pltf860["total_om_usd"] = pltf860["fixed_usd"] + pltf860["variable_usd"]
+    pltf860["fv_ratio"] = pltf860["fixed_usd"] / pltf860["total_om_usd"]
     return (pltf860,)
 
 
 @app.cell
 def _(alt, mo, pltf860):
-    mo.accordion({
-        "Histogram by EFD plant type": (
-            mo.ui.altair_chart(
-                (
-                    alt.Chart(
-                        pltf860[["plant_type_efd","fv_ratio"]],
-                        height=150
-                    )
+    mo.accordion(
+        {
+            "Histogram by EFD plant type": (
+                mo.ui.altair_chart(
+                    alt.Chart(pltf860[["plant_type_efd", "fv_ratio"]], height=150)
                     .mark_bar()
                     .encode(
                         alt.X("fv_ratio:Q", bin=True),
-                        alt.Facet("plant_type_efd:N", columns=3, title="EFD Plant Type Code"),
+                        alt.Facet(
+                            "plant_type_efd:N", columns=3, title="EFD Plant Type Code"
+                        ),
                         y="count()",
                     )
                 )
             )
-        )
-    })
-
-    return
+        }
+    )
 
 
 @app.function
 def make_cdf_df(df, xvar, yvar):
-    return (
-        df
-        .sort_values(by=xvar)
-        .assign(
-            cumulative_om=lambda x: x[yvar].cumsum(),
-            cumulative_om_fr=lambda x: (x[yvar]/x[yvar].sum()).cumsum()
-        )
+    return df.sort_values(by=xvar).assign(
+        cumulative_om=lambda x: x[yvar].cumsum(),
+        cumulative_om_fr=lambda x: (x[yvar] / x[yvar].sum()).cumsum(),
     )
 
 
@@ -1898,30 +1844,39 @@ def _(
     select_indeterminate_as,
     selected_R2_ratios,
 ):
-    mo.hstack([
-        mo.ui.altair_chart(
-            alt.Chart(
-                pd.concat([
-                    make_cdf_df(selected_R2_ratios, "fv_ratio", "as_total_om").reset_index()[["fv_ratio", "cumulative_om_fr"]].assign(series="catalyst"),
-                    make_cdf_df(pltf860, "fv_ratio", "total_om_usd").reset_index()[["fv_ratio", "cumulative_om_fr"]].assign(series="pltf860")
-                ]),
-                title="CDF of fixed O&M fraction over total O&M spending"
-            )
-            .mark_line()
-            .encode(
-                alt.X("fv_ratio", title="Fixed fraction of record-wise O&M"),
-                alt.Y("cumulative_om_fr", title="Total O&M"),
-                alt.Color("series", title="Categorization")
-            )
-        ),
-        mo.vstack([
-            mo.md("Catalyst categorization settings:"),
-            select_R2,
-            include_fuel,
-            select_indeterminate_as
-        ])
-    ])
-    return
+    mo.hstack(
+        [
+            mo.ui.altair_chart(
+                alt.Chart(
+                    pd.concat(
+                        [
+                            make_cdf_df(selected_R2_ratios, "fv_ratio", "as_total_om")
+                            .reset_index()[["fv_ratio", "cumulative_om_fr"]]
+                            .assign(series="catalyst"),
+                            make_cdf_df(pltf860, "fv_ratio", "total_om_usd")
+                            .reset_index()[["fv_ratio", "cumulative_om_fr"]]
+                            .assign(series="pltf860"),
+                        ]
+                    ),
+                    title="CDF of fixed O&M fraction over total O&M spending",
+                )
+                .mark_line()
+                .encode(
+                    alt.X("fv_ratio", title="Fixed fraction of record-wise O&M"),
+                    alt.Y("cumulative_om_fr", title="Total O&M"),
+                    alt.Color("series", title="Categorization"),
+                )
+            ),
+            mo.vstack(
+                [
+                    mo.md("Catalyst categorization settings:"),
+                    select_R2,
+                    include_fuel,
+                    select_indeterminate_as,
+                ]
+            ),
+        ]
+    )
 
 
 @app.cell(hide_code=True)
@@ -1933,7 +1888,6 @@ def _(mo):
     * We find a substantial number of annual non-fuel cost columns that consistently show poor correlation with net generation. It is possible that such columns contain fixed costs.
     * We find a substantial number of annual non-fuel cost columns show an inconsistent correlation with net generation, with some plants strongly correlated and others poorly correlated, without a clear majority/plurality.
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1948,7 +1902,6 @@ def _(mo):
     * Investigate divergent plants identified in the within-plants EDA.
     * Compute a proxy for operating hours by cumulatively summing `plant_hours_connected_while_generating` from install date onward. Swap this for net generation and re-evaluate correlations.
     """)
-    return
 
 
 if __name__ == "__main__":
