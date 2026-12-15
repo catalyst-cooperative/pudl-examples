@@ -38,8 +38,10 @@ python = "3.14.*"
 marimo = "*"
 altair = "*"
 pandas = "*"
+polars = ">=2.2.0,<3"
 pyarrow = "*"
 pydantic = "*"
+openpyxl = "*"
 
 [feature.wasm-test.dependencies]
 pytest = "*"
