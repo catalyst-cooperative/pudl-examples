@@ -22,7 +22,16 @@ def _(mo):
 
     * Classify each of the 23 categorical cost columns in `out_ferc1__yearly_all_plants` as fixed, variable, or indeterminate, and provide numerical reasoning
     * Determine the relative usefulness of columns other than the 23 cost columns and `net_generation_mwh`, particularly `capacity_mw` and `plant_type`
-    * Identify potential directions for a Phase II SOW
+    * Identify potential directions for a Phase 2 SOW
+
+    Results:
+
+    * Modeling costs across plants is not effective; any fixed/variable signal is swamped by differences in plant size.
+    * Modeling costs within each plant is more effective, and we are able to identify differences in different cost columns' relationships with net generation.
+    * There is substantial variation in fixed/variable behavior of a cost column between different plants.
+    * **There are no annual FERC Form 1 non-fuel cost columns that consistently show a moderate to strong correlation with net generation.**
+      * If we accept weak correlations (R2=0.2), we can count `opex_boiler`, `opex_steam`, and `opex_pumping` among the variable cost columns.
+    * Plant type, capex columns (collected as balances), and EIA metadata are top candidates for exploration in Phase 2.
     """)
 
 
@@ -75,12 +84,16 @@ def _(out_ferc1__yearly_all_plants):
         if c.startswith("opex_")
         and not c.endswith("_per_mwh")
         and c != "opex_production_total"
+        and c != "opex_production_before_pumping"
         and c != "opex_total_nonfuel"
     ]
     capex_all = [
         c
         for c in out_ferc1__yearly_all_plants.columns
-        if c.startswith("capex_") and not "_per_kw" in c and not "_per_mw" in c
+        if c.startswith("capex_")
+        and not "_per_kw" in c
+        and not "_per_mw" in c
+        and not c.endswith("total")
     ] + ["asset_retirement_cost"]
     return capex_all, opex_all
 
@@ -876,11 +889,12 @@ def _(agg_within_plants, alt, capex_all, mo, opex_all):
                 title=alt.Title(
                     "Within-plants mean and variance", subtitle=f"n={df.shape[0]}"
                 ),
+                width=200,
             )
             .mark_point(size=0.5, opacity=0.8)
             .encode(
                 x=alt.X("mean").scale(type="log", domain=(10, 1e10)),
-                y=alt.Y("var").scale(type="log", domain=(10, 1e19)),
+                y=alt.Y("var", title="variance").scale(type="log", domain=(10, 1e19)),
                 tooltip=["variable", "plant_id_pudl"],
                 color="variable",
             )
@@ -1371,7 +1385,7 @@ def _(make_violin_chart, mo, select_violin_collapse):
                             "opex_generation_misc",
                             "opex_hydraulic",
                             "opex_misc_plant",
-                            "opex_production_before_pumping",
+                            # "opex_production_before_pumping",
                             "opex_water_for_power",
                             "opex_allowances",
                             "opex_engineering",
@@ -1650,9 +1664,9 @@ def _(mo):
     mo.md(r"""
     ### Simulate fixed/variable cost ratios
 
-    Within each entry for each plant, we can categorize using selected rules above, then compute the ratio between fixed and variable spending on a per-plant basis.
+    Within each entry for each plant, we can categorize using selected rules above, then compute the ratio between fixed and total O&M spending on a per-plant basis.
 
-    The below shows a histogram of fixed:variable cost ratios, where "indeterminate" is included with fixed spending, and split out by plant type.
+    The below shows a histogram of fixed cost ratios split out by plant type.
     """)
 
 
@@ -1718,8 +1732,8 @@ def _(alt, mo, selected_R2_ratios):
         )
         .mark_bar()
         .encode(
-            alt.X("fv_ratio:Q", bin=True),
-            alt.Facet("plant_type:N", columns=3),
+            alt.X("fv_ratio:Q", bin=True, title="Fixed cost ratio"),
+            alt.Facet("plant_type:N", columns=3, title="Plant type"),
             y="count()",
         )
     )
