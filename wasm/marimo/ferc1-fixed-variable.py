@@ -49,6 +49,7 @@ def _():
     import altair as alt
     import numpy as np
     import pandas as pd
+    import pyarrow as pa
 
     import marimo as mo
 
@@ -1790,7 +1791,7 @@ def _(pd):
     }
     pltf860 = pd.read_excel(
         "https://github.com/EIAgov/NEMS/raw/refs/heads/main/input/emm/emm_db/PLTF860_RDB.xlsx",
-        engine="openpyxl",
+        engine="calamine",
         sheet_name="V_EMM_PLTF860",
     ).rename(columns=remap_pltf)[list(remap_pltf.values())]
 
