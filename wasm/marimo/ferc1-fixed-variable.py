@@ -49,6 +49,7 @@ def _():
     import altair as alt
     import numpy as np
     import pandas as pd
+    import pyarrow as pa
 
     import marimo as mo
 
@@ -1780,7 +1781,22 @@ def _(mo):
 
 
 @app.cell
-def _(pd):
+def _():
+    from io import BytesIO
+
+    import requests
+
+    return BytesIO, requests
+
+
+@app.cell
+def _(BytesIO, pd, requests):
+    pltf_resp = requests.get(
+        "https://media.githubusercontent.com/media/EIAgov/NEMS/main/"
+        "input/emm/emm_db/PLTF860_RDB.xlsx"
+    )
+    pltf_resp.raise_for_status()
+
     remap_pltf = {
         "T_FOM": "fixed_om_kw",
         "T_VOM": "variable_om_mwh",
@@ -1789,8 +1805,8 @@ def _(pd):
         "EFDcd": "plant_type_efd",
     }
     pltf860 = pd.read_excel(
-        "https://github.com/EIAgov/NEMS/raw/refs/heads/main/input/emm/emm_db/PLTF860_RDB.xlsx",
-        engine="openpyxl",
+        BytesIO(pltf_resp.content),
+        engine="calamine",
         sheet_name="V_EMM_PLTF860",
     ).rename(columns=remap_pltf)[list(remap_pltf.values())]
 
