@@ -1053,7 +1053,11 @@ def _(alt, mo, norm_ts, select_withinplants_expense):
         [
             select_withinplants_expense,
             mo.ui.altair_chart(
-                alt.Chart(norm_ts.value.unstack(level="variable").reset_index())
+                alt.Chart(
+                    norm_ts.value.unstack(level="variable")[
+                        ["net_generation_mwh", select_withinplants_expense.value]
+                    ].reset_index()
+                )
                 .mark_point(opacity=0.5, size=0.5)
                 .encode(
                     alt.X("net_generation_mwh"),
@@ -1784,9 +1788,10 @@ def _(mo):
 def _():
     from io import BytesIO
 
+    import python_calamine as ca
     import requests
 
-    return BytesIO, requests
+    return BytesIO, requests, ca
 
 
 @app.cell
